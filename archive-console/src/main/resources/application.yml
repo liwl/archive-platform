@@ -1,0 +1,61 @@
+server:
+  port: 8090
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: archive-console
+  jackson:
+    default-property-inclusion: non_null
+  mvc:
+    async:
+      # SSE 长连接需要较长的超时
+      request-timeout: 0
+
+archiving:
+  enabled: true
+  storage:
+    # SQLite 元数据库文件路径
+    path: ./data/archive.db
+    # 数据源密码加密密钥（Base64，32 字节）。生产环境请通过环境变量注入。
+    # 未配置时使用进程级随机密钥，重启后需重新录入数据源密码。
+    #
+    # 环境变量名必须是 ARCHIVING_STORAGE_SECRETKEY：
+    # Spring 的宽松绑定按「配置前缀 archiving.storage. + 属性名 secret-key」推导变量名，
+    # 写成 ARCHIVE_SECRET_KEY 会被当成 archive.secret.key，与本配置无关，
+    # 表现为「密钥永远没生效，每次启动都随机生成」。
+    secret-key: ${ARCHIVING_STORAGE_SECRETKEY:}
+  scheduler:
+    enabled: true
+    scan-interval-ms: 30000
+    chunk-stale-ms: 300000
+  console:
+    enabled: true
+    log-retention-days: 30
+    max-rows-per-page: 200
+    confirm-token-ttl-seconds: 300
+  security:
+    enabled: true
+    admin-user: ${ARCHIVE_ADMIN_USER:admin}
+    admin-password: ${ARCHIVE_ADMIN_PASSWORD:admin123}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO
+    com.archiver: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: ./logs/archive-console.log

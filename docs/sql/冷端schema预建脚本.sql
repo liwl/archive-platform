@@ -1,0 +1,133 @@
+-- =====================================================================
+-- 冷端 schema 与冷表预建脚本
+-- ---------------------------------------------------------------------
+-- 用途：在不授予归档账号 DDL 权限的前提下，由 DBA 预先建好冷端对象。
+-- 归档服务在检测到冷表已存在时不会重复创建。
+--
+-- 约定：
+--   业务 schema：BIZ        （按实际替换）
+--   冷端 schema：ARC_COLD   （按实际替换）
+--   归档账号：   ARCHIVER   （按实际替换）
+--   冷表结构：源表业务列 + ARCHIVE_BATCH_ID + ARCHIVED_AT，主键同源表
+--
+-- 使用前务必把示例源表 t_order 替换为目标表，并逐列核对类型。
+-- =====================================================================
+
+
+-- =====================================================================
+-- 一、达梦 DM8
+-- =====================================================================
+-- DM8 中 schema 即用户，需先建用户；归档账号需被授予 ARC_COLD 的权限。
+--
+-- CREATE USER ARC_COLD IDENTIFIED BY "ChangeMe_@2026";
+-- GRANT CREATE SESSION, CREATE TABLE, CREATE INDEX TO ARC_COLD;
+-- GRANT SELECT, INSERT, UPDATE ON BIZ.T_ORDER TO ARC_COLD;
+--
+-- CREATE SCHEMA ARC_COLD AUTHORIZATION ARC_COLD;
+--
+-- CREATE TABLE ARC_COLD.T_ORDER (
+--     ORDER_ID     BIGINT        NOT NULL,
+--     USER_ID      BIGINT        NOT NULL,
+--     ORDER_AMT    DECIMAL(18,2),
+--     STATUS       VARCHAR(32),
+--     CREATED_AT   TIMESTAMP     NOT NULL,
+--     ARCHIVE_BATCH_ID VARCHAR(40) NOT NULL,
+--     ARCHIVED_AT      TIMESTAMP     NOT NULL,
+--     CONSTRAINT PK_T_ORDER_COLD PRIMARY KEY (ORDER_ID)
+-- );
+-- CREATE INDEX IDX_T_ORDER_COLD_TIME ON ARC_COLD.T_ORDER (CREATED_AT);
+
+
+-- =====================================================================
+-- 二、人大金仓 KingbaseES V9
+-- =================================================================---
+-- 金仓兼容 PG 模式，schema 概念与 PG 一致。
+--
+-- CREATE SCHEMA ARC_COLD;
+-- GRANT USAGE ON SCHEMA ARC_COLD TO ARCHIVER;
+-- GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ARC_COLD TO ARCHIVER;
+--
+-- CREATE TABLE ARC_COLD.T_ORDER (
+--     ORDER_ID     BIGINT        NOT NULL,
+--     USER_ID      BIGINT        NOT NULL,
+--     ORDER_AMT    NUMERIC(18,2),
+--     STATUS       VARCHAR(32),
+--     CREATED_AT   TIMESTAMP     NOT NULL,
+--     ARCHIVE_BATCH_ID VARCHAR(40) NOT NULL,
+--     ARCHIVED_AT      TIMESTAMP     NOT NULL,
+--     CONSTRAINT PK_T_ORDER_COLD PRIMARY KEY (ORDER_ID)
+-- );
+-- CREATE INDEX IDX_T_ORDER_COLD_TIME ON ARC_COLD.T_ORDER (CREATED_AT);
+--
+-- 注：金仓以 Oracle 兼容模式部署时，类型名改为 VARCHAR2 / NUMBER。
+
+
+-- =====================================================================
+-- 三、OceanBase
+-- =====================================================================
+-- MySQL 模式下：
+--
+-- CREATE DATABASE IF NOT EXISTS ARC_COLD;
+-- GRANT SELECT, INSERT, UPDATE ON ARC_COLD.* TO 'ARCHIVER'@'%';
+-- GRANT SELECT, DELETE ON BIZ.T_ORDER TO 'ARCHIVER'@'%';
+--
+-- CREATE TABLE IF NOT EXISTS ARC_COLD.T_ORDER (
+--     ORDER_ID          BIGINT        NOT NULL,
+--     USER_ID           BIGINT        NOT NULL,
+--     ORDER_AMT         DECIMAL(18,2),
+--     STATUS            VARCHAR(32),
+--     CREATED_AT        DATETIME      NOT NULL,
+--     ARCHIVE_BATCH_ID  VARCHAR(40)   NOT NULL,
+--     ARCHIVED_AT       DATETIME      NOT NULL,
+--     PRIMARY KEY (ORDER_ID),
+--     KEY IDX_T_ORDER_COLD_TIME (CREATED_AT)
+-- ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+--
+-- Oracle 模式下：类型名改为 VARCHAR2 / NUMBER，ENGINE/CHARSET 子句去掉。
+
+
+-- =====================================================================
+-- 四、MySQL 8
+-- =====================================================================
+-- CREATE DATABASE IF NOT EXISTS ARC_COLD DEFAULT CHARACTER SET utf8mb4;
+-- GRANT SELECT, INSERT, UPDATE ON ARC_COLD.* TO 'ARCHIVER'@'%';
+-- GRANT SELECT, DELETE ON BIZ.T_ORDER TO 'ARCHIVER'@'%';
+--
+-- CREATE TABLE IF NOT EXISTS ARC_COLD.T_ORDER (
+--     ORDER_ID          BIGINT        NOT NULL,
+--     USER_ID           BIGINT        NOT NULL,
+--     ORDER_AMT         DECIMAL(18,2),
+--     STATUS            VARCHAR(32),
+--     CREATED_AT        DATETIME      NOT NULL,
+--     ARCHIVE_BATCH_ID  VARCHAR(40)   NOT NULL,
+--     ARCHIVED_AT       DATETIME      NOT NULL,
+--     PRIMARY KEY (ORDER_ID),
+--     KEY IDX_T_ORDER_COLD_TIME (CREATED_AT)
+-- ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =====================================================================
+-- 五、PostgreSQL
+-- ====================================================================
+-- CREATE SCHEMA IF NOT EXISTS arc_cold;
+-- GRANT USAGE ON SCHEMA arc_cold TO archiver;
+-- GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA arc_cold TO archiver;
+--
+-- CREATE TABLE IF NOT EXISTS arc_cold.t_order (
+--     order_id          BIGINT        NOT NULL,
+--     user_id           BIGINT        NOT NULL,
+--     order_amt         NUMERIC(18,2),
+--     status            VARCHAR(32),
+--     created_at        TIMESTAMP     NOT NULL,
+--     archive_batch_id  VARCHAR(40)   NOT NULL,
+--     archived_at       TIMESTAMP     NOT NULL,
+--     CONSTRAINT pk_t_order_cold PRIMARY KEY (order_id)
+-- );
+-- CREATE INDEX IF NOT EXISTS idx_t_order_cold_time ON arc_cold.t_order (created_at);
+
+
+-- =====================================================================
+-- 六、SQLite（试运行环境）
+-- =====================================================================
+-- SQLite 无 schema，冷端为热库同目录下的独立文件 <热库名>.cold.db，
+-- 由归档服务自动 ATTACH 并建表，无需手工预建。

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>冷热数据归档控制台</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+
+<!-- 登录层 -->
+<div id="login-layer" class="login-layer">
+  <form class="login-card" id="login-form" autocomplete="off">
+    <div class="login-brand">
+      <span class="brand-mark">ARC</span>
+      <div>
+        <h1>冷热数据归档控制台</h1>
+        <p>Hot / Cold Data Archive Console</p>
+      </div>
+    </div>
+    <label class="field">
+      <span>用户名</span>
+      <input type="text" id="login-user" value="admin" autocomplete="username" />
+    </label>
+    <label class="field">
+      <span>密码</span>
+      <input type="password" id="login-pass" value="admin123" autocomplete="current-password" />
+    </label>
+    <div id="login-error" class="login-error"></div>
+    <button class="btn btn-primary btn-block" type="submit">登 录</button>
+    <p class="login-hint">默认账号 admin / admin123，可用环境变量 ARCHIVE_ADMIN_USER、ARCHIVE_ADMIN_PASSWORD 覆盖。</p>
+  </form>
+</div>
+
+<!-- 主框架 -->
+<div id="shell" class="shell hidden">
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">ARC</span>
+      <div class="brand-text">
+        <strong>归档控制台</strong>
+        <small>Archive Console</small>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <a href="#/overview" data-view="overview"><span class="ico">◈</span>概览</a>
+      <a href="#/tasks" data-view="tasks"><span class="ico">▤</span>归档任务</a>
+      <a href="#/datasources" data-view="datasources"><span class="ico">◉</span>数据源</a>
+      <a href="#/logs" data-view="logs"><span class="ico">≡</span>执行日志</a>
+      <a href="#/audits" data-view="audits"><span class="ico">◱</span>审计记录</a>
+    </nav>
+    <button class="btn btn-primary btn-block sidebar-cta" id="btn-new-task">＋ 新建归档任务</button>
+    <div class="sidebar-foot">
+      <span class="dot dot-live" id="sse-dot"></span>
+      <span id="sse-state">日志流未连接</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h2 id="page-title">概览</h2>
+      <div class="topbar-right">
+        <span class="chip" id="clock">—</span>
+        <span class="user" id="current-user">—</span>
+        <button class="btn btn-ghost" id="btn-logout">退出</button>
+      </div>
+    </header>
+    <section class="content" id="view"></section>
+  </main>
+</div>
+
+<!-- 模态层 -->
+<div id="modal-layer" class="modal-layer hidden">
+  <div class="modal" id="modal">
+    <header class="modal-head">
+      <h3 id="modal-title">—</h3>
+      <button class="modal-close" id="modal-close">✕</button>
+    </header>
+    <div class="modal-body" id="modal-body"></div>
+    <footer class="modal-foot" id="modal-foot"></footer>
+  </div>
+</div>
+
+<div id="toast-layer" class="toast-layer"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
