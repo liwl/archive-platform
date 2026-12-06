@@ -39,3 +39,18 @@ application-local.properties
 # ── 操作系统 ─────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
+
+# ── Docker 部署包 ────────────────────────────────────────────────────────
+# 应用包与额外 JDBC 驱动：构建产物 / 厂商二进制，不入库
+deploy/app/*.jar
+deploy/app/lib/*.jar
+# 环境变量文件（含真实口令与密钥），不入库；模板要入库
+deploy/.env
+!deploy/.env.example
+# 运行时挂载目录：保留目录本身与占位文件，实际数据不入库
+!deploy/data/
+!deploy/logs/
+deploy/data/*
+!deploy/data/.gitkeep
+deploy/logs/*
+!deploy/logs/.gitkeep

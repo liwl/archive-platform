@@ -1,0 +1,1 @@
+SQLite 元数据库与数据源密码密钥文件的挂载点。运行后会出现 archive.db / archive.db.key，绝不入库。

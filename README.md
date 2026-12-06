@@ -43,6 +43,7 @@ archive-platform/
 ├─ archive-core/      方言 SPI / 引擎（无 Spring）
 ├─ archive-storage/   SQLite 存储层
 ├─ archive-console/   Spring Boot 控制台
+├─ deploy/            Docker 部署包（镜像 / compose / 环境变量模板 / 构建脚本）
 └─ tools/             冒烟验证辅助脚本
 ```
 
@@ -86,7 +87,49 @@ java -jar archive-console-1.0.0.jar \
 > 不配置也能用：服务首次启动会自动生成 `archive.db.key` 并复用，重启后密码仍可解密——
 > 但此时 `.key` 文件必须与 `.db` 一起备份，删掉它等同于清空所有数据源密码。
 
-### 3.4 免数据库的试运行（SQLite）
+### 3.4 Docker 部署（交付环境推荐）
+
+`deploy/` 目录是完整的容器化部署物料：
+
+```
+deploy/
+├─ Dockerfile              镜像定义
+├─ docker-compose.yml      单服务编排（端口 / 环境变量 / 数据卷 / 探活）
+├─ .env.example            环境变量模板（复制为 .env 后填写）
+├─ build.ps1               开发机：mvn package → 复制应用包到 app/ → 可选 docker build
+├─ app/                    应用包 archive-console.jar + 额外驱动 lib/
+├─ data/                   SQLite 元数据库与密码密钥的挂载点
+└─ logs/                   应用日志挂载点
+```
+
+三步走：
+
+```powershell
+# 1) 构建应用包并放入 deploy/app/（jar 不入库，克隆后必须先构建）
+.\deploy\build.ps1
+
+# 2) 填写环境变量
+cd deploy
+Copy-Item .env.example .env
+# 至少填写 ARCHIVE_ADMIN_PASSWORD 与 ARCHIVING_STORAGE_SECRETKEY
+
+# 3) 启动
+docker compose up -d
+```
+
+要点：
+
+- **应用包不入库**（`.gitignore` 忽略 `deploy/app/*.jar`），`deploy\build.ps1` 负责构建并复制。
+- `ARCHIVE_ADMIN_PASSWORD` 与 `ARCHIVING_STORAGE_SECRETKEY` 在 compose 里写成 `${VAR:?提示}`，
+  缺失时 `docker compose` 直接报错退出，不会带着空口令启动。
+- 元数据库与 `<db>.key` 落在 `deploy/data/`，**必须持久化**：丢了就丢任务配置与数据源口令。
+- 镜像用 `PropertiesLauncher` 启动（`-Dloader.path`），便于把金仓 KingbaseES 驱动放进
+  `deploy/app/lib/`（该驱动不在 Maven 中央仓库，fat jar 内没有）。
+- 容器 `TZ` 必须与业务数据时区一致，否则 MySQL 时间窗分片边界会错位。
+
+完整说明见 [deploy/README.md](deploy/README.md)。
+
+### 3.5 免数据库的试运行（SQLite）
 
 控制台内置 SQLite 方言，可在没有任何国产库的环境下完整验证流程：
 
@@ -97,7 +140,7 @@ java -jar archive-console-1.0.0.jar \
 > SQLite 约定：时间列以 ISO-8601 文本存储（`LocalDateTime.toString()` 形态）；
 > 冷库为热库同目录下的独立文件 `<热库名>.cold.db`，数据可长期留存。
 
-### 3.5 新增数据源怎么填（以 MySQL 为例）
+### 3.6 新增数据源怎么填（以 MySQL 为例）
 
 控制台「新增数据源」表单的 7 个字段，按目标库类型填写。**最容易填错的是「业务 Schema」**：
 
@@ -473,6 +516,7 @@ MySQL 真机实测那张表时间列无索引 → 同样是 PK_RANGE 模式。
 
 | 文档 | 内容 |
 |---|---|
+| `deploy/README.md` | Docker 部署包说明：镜像构建、compose、环境变量清单、数据卷、常见问题 |
 | `docs/部署手册.md` | 环境准备、配置项、部署步骤、升级与回滚、运维手册 |
 | `docs/目标库实测清单.md` | 五家库的实测项与期望结果，用于上线前逐项确认 |
 | `docs/sql/` | 冷端 schema 预建脚本、权限脚本、清理脚本 |

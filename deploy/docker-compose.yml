@@ -1,0 +1,68 @@
+services:
+  archive-console:
+    image: archive-console:1.0.0
+    container_name: archive-console
+    restart: unless-stopped
+
+    # 宿主机端口 -> 容器端口 8090（容器内端口固定，由 SERVER_PORT 决定）
+    ports:
+      - "${ARCHIVE_HOST_PORT:-8090}:8090"
+
+    # 容器网络为默认 bridge，容器可主动访问内网目标库（达梦/金仓/OceanBase/MySQL/PG）。
+    # 若目标库就在宿主机上，改用 network_mode: host 或把 host.docker.internal 加入 extra_hosts。
+
+    environment:
+      # ---------- 基础 ----------
+      TZ: "${TZ:-Asia/Shanghai}"
+      SERVER_PORT: "8090"
+
+      # ---------- 控制台登录 ----------
+      # 生产环境必须改掉默认弱口令 admin123（public 仓库里的默认值对所有人可见）
+      ARCHIVE_ADMIN_USER: "${ARCHIVE_ADMIN_USER:-admin}"
+      ARCHIVE_ADMIN_PASSWORD: "${ARCHIVE_ADMIN_PASSWORD:?请在 .env 中设置 ARCHIVE_ADMIN_PASSWORD}"
+
+      # ---------- 数据源密码加密密钥 ----------
+      # Base64 编码的 32 字节随机值。生成：openssl rand -base64 32
+      # 一旦录入过数据源密码，中途更换该值会导致已保存的密码无法解密（服务会显式报错而不是静默失败）。
+      ARCHIVING_STORAGE_SECRETKEY: "${ARCHIVING_STORAGE_SECRETKEY:?请在 .env 中设置 ARCHIVING_STORAGE_SECRETKEY}"
+
+      # ---------- 元数据库 ----------
+      ARCHIVING_STORAGE_PATH: "/app/data/archive.db"
+
+      # ---------- 调度器 ----------
+      ARCHIVING_SCHEDULER_ENABLED: "${ARCHIVING_SCHEDULER_ENABLED:-true}"
+      ARCHIVING_SCHEDULER_SCANINTERVALMS: "${ARCHIVING_SCHEDULER_SCANINTERVALMS:-30000}"
+      ARCHIVING_SCHEDULER_CHUNKSTALEMS: "${ARCHIVING_SCHEDULER_CHUNKSTALEMS:-300000}"
+
+      # ---------- 控制台行为 ----------
+      ARCHIVING_CONSOLE_ENABLED: "${ARCHIVING_CONSOLE_ENABLED:-true}"
+      ARCHIVING_CONSOLE_LOGRETENTIONDAYS: "${ARCHIVING_CONSOLE_LOGRETENTIONDAYS:-30}"
+      ARCHIVING_CONSOLE_MAXROWSPERPAGE: "${ARCHIVING_CONSOLE_MAXROWSPERPAGE:-200}"
+      ARCHIVING_CONSOLE_CONFIRMTOKENTTTLSECONDS: "${ARCHIVING_CONSOLE_CONFIRMTOKENTTTLSECONDS:-300}"
+
+      # ---------- 鉴权 ----------
+      ARCHIVING_SECURITY_ENABLED: "${ARCHIVING_SECURITY_ENABLED:-true}"
+
+      # ---------- JVM ----------
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--Dfile.encoding=UTF-8 -Xms256m -Xmx1024m}"
+
+    volumes:
+      # SQLite 元数据库与密码密钥文件（<db>.key）—— 必须持久化，丢了就丢任务与数据源配置
+      - ./data:/app/data
+      # 应用日志
+      - ./logs:/app/logs
+      # 额外 JDBC 驱动（如金仓 KingbaseES）：只读挂载
+      - ./app/lib:/app/app/lib:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8090/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
