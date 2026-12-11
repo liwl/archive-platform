@@ -63,23 +63,55 @@ public class OracleFamilyDialect extends AbstractDialect {
 
     @Override
     protected String columnDdlType(TableMeta.ColumnMeta cm) {
-        return switch (cm.jdbcType()) {
+        // 与达梦同理：冷表在同实例内拷贝，沿用 JDBC 元数据里的源类型名，
+        // 并补回 size/decimalDigits，避免 VARCHAR(40) 退化成 VARCHAR、
+        // TIMESTAMP(6) 退化成 TIMESTAMP。金仓/OceanBase Oracle 模式共用本实现。
+        String raw = cm.typeName();
+        String name = (raw == null || raw.isBlank())
+                ? fallbackDdlType(cm.jdbcType())
+                : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (name.contains("(")) return name;
+
+        int type = cm.jdbcType();
+        if (isLob(type, name)) return name;
+
+        if (type == java.sql.Types.DECIMAL || type == java.sql.Types.NUMERIC) {
+            int precision = cm.size() > 0 ? cm.size() : 38;
+            return name + "(" + precision + "," + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        if (type == java.sql.Types.CHAR || type == java.sql.Types.VARCHAR
+                || type == java.sql.Types.NCHAR || type == java.sql.Types.NVARCHAR
+                || type == java.sql.Types.BINARY || type == java.sql.Types.VARBINARY) {
+            int length = cm.size() > 0 ? cm.size() : 255;
+            return name + "(" + length + ")";
+        }
+        if (type == java.sql.Types.TIMESTAMP || type == java.sql.Types.TIMESTAMP_WITH_TIMEZONE
+                || type == java.sql.Types.TIME || type == java.sql.Types.TIME_WITH_TIMEZONE) {
+            return name + "(" + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        return name;
+    }
+
+    /** TYPE_NAME 缺失时的兜底类型名。 */
+    private String fallbackDdlType(int jdbcType) {
+        return switch (jdbcType) {
             case java.sql.Types.CLOB, java.sql.Types.LONGVARCHAR, java.sql.Types.NCLOB -> "CLOB";
             case java.sql.Types.BLOB, java.sql.Types.LONGVARBINARY -> "BLOB";
-            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC ->
-                    "NUMBER(" + Math.max(cm.size(), 1) + "," + Math.max(cm.decimalDigits(), 0) + ")";
+            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC -> "NUMBER";
             case java.sql.Types.TINYINT -> "TINYINT";
             case java.sql.Types.SMALLINT -> "SMALLINT";
             case java.sql.Types.INTEGER -> "INT";
             case java.sql.Types.BIGINT -> "BIGINT";
             case java.sql.Types.DOUBLE -> "DOUBLE";
             case java.sql.Types.REAL, java.sql.Types.FLOAT -> "FLOAT";
-            case java.sql.Types.TIMESTAMP -> "TIMESTAMP";
+            case java.sql.Types.TIMESTAMP, java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> "TIMESTAMP";
             case java.sql.Types.DATE -> "DATE";
-            case java.sql.Types.TIME -> "TIME";
-            case java.sql.Types.BOOLEAN -> "NUMBER(1)";
-            default -> cm.typeName() == null ? "VARCHAR(255)"
-                    : cm.typeName().toUpperCase(java.util.Locale.ROOT);
+            case java.sql.Types.TIME, java.sql.Types.TIME_WITH_TIMEZONE -> "TIME";
+            case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> "NUMBER(1)";
+            case java.sql.Types.CHAR, java.sql.Types.NCHAR -> "CHAR";
+            case java.sql.Types.BINARY -> "BINARY";
+            case java.sql.Types.VARBINARY -> "VARBINARY";
+            default -> "VARCHAR";
         };
     }
 
@@ -237,7 +269,22 @@ public class OracleFamilyDialect extends AbstractDialect {
     @Override
     public List<SqlStatement> buildVerifySetDiffSqls(TableMeta meta, String coldSchema, String coldTable,
                                                      List<String> columnList, String hotWhere, String coldWhere) {
-        String cols = hotColumnList(columnList);
+        // DM8 默认禁止大字段比较：MINUS 投影里只要含 CLOB/TEXT 列就会报
+        // 「无法比较的数据类型」(-6116)。不支持集合运算 LOB 的方言只比较可比列，
+        // 主键列始终保留，行级差集语义不变（仅不校验大字段内容）。
+        List<String> comparableColumns = columnList;
+        if (!supportsLobInSetOp()) {
+            comparableColumns = columnList.stream()
+                    .filter(col -> {
+                        TableMeta.ColumnMeta cm = meta.column(col);
+                        return cm == null || !cm.lob();
+                    })
+                    .toList();
+            if (comparableColumns.isEmpty() && !meta.primaryKeys().isEmpty()) {
+                comparableColumns = meta.primaryKeys();
+            }
+        }
+        String cols = hotColumnList(comparableColumns);
         String hotSide = "SELECT " + cols + " FROM " + hotRef(meta) + appendWhere(hotWhere);
         String coldSide = "SELECT " + cols + " FROM " + coldRef(coldSchema, coldTable)
                 + appendWhere(coldWhere);

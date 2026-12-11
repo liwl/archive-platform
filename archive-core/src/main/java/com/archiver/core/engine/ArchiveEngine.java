@@ -67,7 +67,7 @@ public class ArchiveEngine {
      * @param dataSource 目标库连接配置
      */
     public RunResult run(ArchiveTask task, DataSourceConfig dataSource) {
-        if (!store.tryLockTask(task.taskId())) {
+        if (!store.tryLockTask(task.taskId(), lockTimeoutMillis)) {
             return new RunResult(task.taskId(), false, 0, 0, task.doneChunks(), task.totalChunks(),
                     "任务已被其他实例持有，跳过");
         }
@@ -344,8 +344,15 @@ public class ArchiveEngine {
     /** 解析方言：优先使用显式类型，其次自动识别。 */
     public DbDialect resolveDialect(DataSourceConfig ds, Connection conn) {
         if (ds.dbType() != null && !ds.dbType().isBlank()) {
+            String type = ds.dbType().trim().toLowerCase(java.util.Locale.ROOT);
+            // 这两类方言的真实模式依赖连接信息：OceanBase 由 URL 的 OB_USER_MODE
+            // 决定，Kingbase 由兼容模式探测决定。byName() 没有连接只能给出默认值，
+            // 因此统一走 detect(conn)，避免明明探测到了模式却被显式类型覆盖掉。
+            if ("oceanbase".equals(type) || "kingbase".equals(type)) {
+                return DialectRegistry.detect(conn);
+            }
             try {
-                return DialectRegistry.byName(ds.dbType());
+                return DialectRegistry.byName(type);
             } catch (DialectException ignored) {
                 // 落到自动识别
             }

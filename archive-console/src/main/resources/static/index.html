@@ -20,15 +20,21 @@
     </div>
     <label class="field">
       <span>用户名</span>
-      <input type="text" id="login-user" value="admin" autocomplete="username" />
+      <input type="text" id="login-user" autocomplete="username" placeholder="请输入用户名" />
     </label>
     <label class="field">
       <span>密码</span>
-      <input type="password" id="login-pass" value="admin123" autocomplete="current-password" />
+      <input type="password" id="login-pass" autocomplete="current-password" placeholder="请输入密码" />
+    </label>
+    <label class="field">
+      <span>验证码</span>
+      <span class="captcha-row">
+        <input type="text" id="login-captcha" autocomplete="off" placeholder="输入右侧字符" />
+        <img id="login-captcha-img" class="captcha-img" alt="点击刷新验证码" title="点击刷新" />
+      </span>
     </label>
     <div id="login-error" class="login-error"></div>
     <button class="btn btn-primary btn-block" type="submit">登 录</button>
-    <p class="login-hint">默认账号 admin / admin123，可用环境变量 ARCHIVE_ADMIN_USER、ARCHIVE_ADMIN_PASSWORD 覆盖。</p>
   </form>
 </div>
 

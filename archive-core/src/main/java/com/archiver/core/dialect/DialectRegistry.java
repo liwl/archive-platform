@@ -37,8 +37,10 @@ public final class DialectRegistry {
             return new KingbaseDialect(probeKingbaseMode(connection));
         }
         if (url.startsWith("jdbc:oceanbase:")) {
-            boolean oracleMode = url.contains("OB_USER_MODE=Oracle")
-                    || url.contains("OB_USER_MODE=oracle");
+            // urlOf() 已对 URL 做 toLowerCase，这里也必须全小写匹配，
+            // 否则 OB_USER_MODE=oracle 永远识别不出，OceanBase Oracle 模式
+            // 会被错分派到 MySqlDialect（反引号 + ON DUPLICATE KEY 语法错误）。
+            boolean oracleMode = oceanBaseOracleMode(url);
             return new OceanBaseDialect(oracleMode);
         }
         if (url.startsWith("jdbc:mysql:")) {
@@ -86,6 +88,12 @@ public final class DialectRegistry {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 判断 OceanBase URL 是否声明了 Oracle 兼容模式（大小写不敏感）。 */
+    static boolean oceanBaseOracleMode(String url) {
+        if (url == null) return false;
+        return url.toLowerCase(Locale.ROOT).contains("ob_user_mode=oracle");
     }
 
     private static String urlOf(Connection connection) {

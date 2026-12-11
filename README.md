@@ -67,10 +67,11 @@ mvn -B clean package
 ### 3.3 启动
 
 ```bash
+export ARCHIVE_ADMIN_PASSWORD='<强口令>'   # 必填：公开默认值 admin123 已禁止启动
 java -jar archive-console/target/archive-console-1.0.0.jar
 ```
 
-控制台地址：<http://localhost:8090>，默认账号 `admin / admin123`。
+控制台地址：<http://localhost:8090>，账号 `admin`（可用 `ARCHIVE_ADMIN_USER` 覆盖），口令为上一步设置的值。
 
 生产环境建议通过环境变量覆盖敏感配置：
 
@@ -444,7 +445,8 @@ MySQL 真机实测那张表时间列无索引 → 同样是 PK_RANGE 模式。
 | POST | `/api/confirm-tokens` | 申请一次性确认令牌（危险操作） |
 
 鉴权：HTTP Basic（内存账号 `admin`/`viewer`）。
-`GET` 需 VIEWER 角色，`/api/**` 需 OPERATOR 角色。
+运行态 GET（overview / tasks / logs）需 VIEWER 角色；写操作、审计与数据源接口需 OPERATOR 角色。
+跨源访问默认关闭，独立前端需显式配置 `archiving.security.allowed-origins`。
 
 **危险操作必须先申请一次性确认令牌**（`POST /api/confirm-tokens`，`action` 取
 `RUN_TASK` / `DELETE_DATASOURCE` / `DELETE_TASK`），令牌与操作人、动作、目标对象绑定，

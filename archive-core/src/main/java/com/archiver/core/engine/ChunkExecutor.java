@@ -55,9 +55,16 @@ public class ChunkExecutor {
 
         String hotWhere = buildHotWhere(task, chunk);
         String coldWhere = buildColdWhere(task, chunk, batchId);
-        List<Object> hotParams = hotParams(task, chunk);
-        List<Object> coldParams = coldParams(task, chunk, batchId);
+        List<Object> hotParams = hotParams(meta, task, chunk);
+        List<Object> coldParams = coldParams(meta, task, chunk, batchId);
         List<String> columns = task.columns().isEmpty() ? meta.businessColumns() : task.columns();
+
+        // 崩溃恢复：若上一轮已把本分片完整提交（热侧已删空、冷侧同批次留有行），
+        // 直接视为完成。copy/verify/delete 在同一事务内提交，未提交时冷侧不会有
+        // 本批次的行，因此该判据不会把「复制中崩溃」误判为已完成。
+        if (alreadyArchived(connection, meta, task, hotWhere, coldWhere, hotParams, coldParams)) {
+            return new Result(0, 0, true, "分片已归档（崩溃恢复），跳过重复执行");
+        }
 
         // ① 复制
         long moved = copy(connection, meta, task, hotWhere, hotParams, columns, batchId);
@@ -137,11 +144,11 @@ public class ChunkExecutor {
         return String.join(" AND ", conds);
     }
 
-    private List<Object> hotParams(ArchiveTask task, ArchiveChunk chunk) {
+    private List<Object> hotParams(TableMeta meta, ArchiveTask task, ArchiveChunk chunk) {
         List<Object> params = new ArrayList<>();
         if (chunk.rangeLo() != null || chunk.rangeHi() != null) {
-            params.add(convertPk(task, chunk.rangeLo()));
-            params.add(convertPk(task, chunk.rangeHi()));
+            params.add(convertPk(meta, task, chunk.rangeLo()));
+            params.add(convertPk(meta, task, chunk.rangeHi()));
         }
         if (chunk.timeLo() != null && chunk.timeHi() != null) {
             params.add(chunk.timeLo());
@@ -155,11 +162,11 @@ public class ChunkExecutor {
      * 冷侧参数，顺序必须与 {@link #buildColdWhere} 的占位符顺序严格一致：
      * 主键下界、上界 → 时间窗下界、上界 → 批次 ID。
      */
-    private List<Object> coldParams(ArchiveTask task, ArchiveChunk chunk, String batchId) {
+    private List<Object> coldParams(TableMeta meta, ArchiveTask task, ArchiveChunk chunk, String batchId) {
         List<Object> params = new ArrayList<>();
         if (chunk.rangeLo() != null || chunk.rangeHi() != null) {
-            params.add(convertPk(task, chunk.rangeLo()));
-            params.add(convertPk(task, chunk.rangeHi()));
+            params.add(convertPk(meta, task, chunk.rangeLo()));
+            params.add(convertPk(meta, task, chunk.rangeHi()));
         }
         if (chunk.timeLo() != null && chunk.timeHi() != null) {
             params.add(chunk.timeLo());
@@ -169,27 +176,35 @@ public class ChunkExecutor {
         return params;
     }
 
-    /** 主键类型转换：数值型主键需转为数值，否则字符串比较会导致区间失效。 */
-    private Object convertPk(ArchiveTask task, String value) {
+    /**
+     * 主键参数绑定：以<b>源表元数据</b>的实际类型为准，而不是任务里声明的 {@code pkType}。
+     *
+     * <p>两者不一致时按声明类型转换会直接炸库：达梦对 VARCHAR 主键绑定 Long 参数会报
+     * 「无法比较的数据类型」。规划阶段发现「主键为字符串类型」时也会退化为单分片，
+     * 执行阶段必须跟着按字符串绑定，否则同一分片前后判断自相矛盾。
+     */
+    Object convertPk(TableMeta meta, ArchiveTask task, String value) {
         if (value == null) return null;
-        if (task.pkType() == ArchiveTask.PkType.NUMERIC) {
-            try {
-                BigDecimal bd = new BigDecimal(value);
-                // 整数值主键用 Long 绑定：各库对整型参数的类型推断最稳定
-                // （SQLite 绑 Long 得 INTEGER，绑 BigDecimal 会落成 TEXT）
-                if (bd.stripTrailingZeros().scale() <= 0) {
-                    try {
-                        return bd.longValueExact();
-                    } catch (ArithmeticException ignored) {
-                        return bd;
-                    }
+        TableMeta.ColumnMeta cm = meta == null ? null : meta.column(task.pkColumn());
+        boolean numeric = cm != null
+                ? cm.isNumeric()
+                : task.pkType() == ArchiveTask.PkType.NUMERIC;
+        if (!numeric) return value;
+        try {
+            BigDecimal bd = new BigDecimal(value);
+            // 整数值主键用 Long 绑定：各库对整型参数的类型推断最稳定
+            // （SQLite 绑 Long 得 INTEGER，绑 BigDecimal 会落成 TEXT）
+            if (bd.stripTrailingZeros().scale() <= 0) {
+                try {
+                    return bd.longValueExact();
+                } catch (ArithmeticException ignored) {
+                    return bd;
                 }
-                return bd;
-            } catch (NumberFormatException e) {
-                return value;
             }
+            return bd;
+        } catch (NumberFormatException e) {
+            return value;
         }
-        return value;
     }
 
     // ── 三步 ───────────────────────────────────────────────────────────────
@@ -224,6 +239,32 @@ public class ChunkExecutor {
             return ps.executeUpdate();
         }
     }
+    /**
+     * 判断分片是否已在上一轮完整提交。
+     *
+     * <p>进程在「业务事务 commit 之后、SQLite 分片状态置 DONE 之前」崩溃时，
+     * 重启会把该分片重置为 PENDING 并重跑。此时热侧范围已被删除、冷侧同批次
+     * 仍有已校验通过的数据；若照常执行 copy/verify，源侧为空而校验差集非零，
+     * 分片会被永久钉死为 FAILED。
+     *
+     * <p>copy/verify/delete 同属一个事务：未提交时冷侧绝不会出现本批次的行，
+     * 因此「热侧 0 行且冷侧同批次有行」只可能来自一次成功提交。
+     */
+    private boolean alreadyArchived(Connection connection, TableMeta meta, ArchiveTask task,
+                                    String hotWhere, String coldWhere, List<Object> hotParams,
+                                    List<Object> coldParams) throws SQLException {
+        if (!task.deleteEnabled()) return false;
+        String hotCountSql = "SELECT COUNT(*) FROM "
+                + dialect.qualify(meta.schema(), meta.table()) + " WHERE " + hotWhere;
+        String coldCountSql = "SELECT COUNT(*) FROM "
+                + dialect.qualify(task.coldSchema(), task.coldTable()) + " WHERE " + coldWhere;
+        long hot = queryLong(connection, hotCountSql,
+                DbDialect.ParamPlan.of(DbDialect.ParamGroup.WHERE), hotParams, null);
+        long cold = queryLong(connection, coldCountSql,
+                DbDialect.ParamPlan.of(DbDialect.ParamGroup.COLD_WHERE), null, coldParams);
+        return hot == 0 && cold > 0;
+    }
+
     private VerifyOutcome verify(Connection connection, TableMeta meta, ArchiveTask task,
                                  String hotWhere, String coldWhere, List<Object> hotParams,
                                  List<Object> coldParams, List<String> columns) throws SQLException {

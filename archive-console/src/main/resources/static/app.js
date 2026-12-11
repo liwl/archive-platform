@@ -73,10 +73,40 @@ async function api(path, options) {
 }
 
 // ── 登录 ────────────────────────────────────────────────────────────────────
+let captchaToken = '';
+
+async function loadCaptcha() {
+  try {
+    const res = await fetch('/api/auth/captcha', { cache: 'no-store' });
+    const body = await res.json();
+    if (!res.ok || (body && body.success === false)) throw new Error('验证码加载失败');
+    captchaToken = body.data.token;
+    $('#login-captcha-img').src = body.data.image;
+    $('#login-captcha').value = '';
+  } catch (e) {
+    $('#login-error').textContent = '验证码加载失败，请刷新页面重试';
+  }
+}
+
+async function verifyCaptcha(answer) {
+  const res = await fetch('/api/auth/captcha/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: captchaToken, answer }),
+  });
+  const body = await res.json();
+  if (!res.ok || (body && body.success === false)) {
+    throw new Error((body && body.message) || '验证码校验失败');
+  }
+}
+
 function showLogin() {
   $('#login-layer').classList.remove('hidden');
   $('#shell').classList.add('hidden');
+  loadCaptcha();
 }
+
+$('#login-captcha-img').addEventListener('click', loadCaptcha);
 
 function showShell(user) {
   $('#login-layer').classList.add('hidden');
@@ -88,7 +118,24 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const user = $('#login-user').value.trim();
   const pass = $('#login-pass').value;
+  const answer = $('#login-captcha').value.trim();
   $('#login-error').textContent = '';
+  if (!user || !pass) {
+    $('#login-error').textContent = '请输入用户名和密码';
+    return;
+  }
+  if (!answer) {
+    $('#login-error').textContent = '请输入验证码';
+    return;
+  }
+  try {
+    // 验证码一次性消费：先校验，再做 Basic 认证探测
+    await verifyCaptcha(answer);
+  } catch (err) {
+    $('#login-error').textContent = '登录失败：' + err.message;
+    loadCaptcha();
+    return;
+  }
   try {
     setSession({ user, pass });
     const ov = await api('/api/overview');
@@ -99,6 +146,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   } catch (err) {
     setSession(null);
     $('#login-error').textContent = '登录失败：' + err.message;
+    loadCaptcha();
   }
 });
 

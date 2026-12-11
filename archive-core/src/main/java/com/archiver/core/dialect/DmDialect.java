@@ -35,20 +35,52 @@ public class DmDialect extends OracleFamilyDialect {
 
     @Override
     protected String columnDdlType(TableMeta.ColumnMeta cm) {
-        // DM8 使用 VARCHAR 而非 VARCHAR2
-        return switch (cm.jdbcType()) {
+        // 冷表是同实例内的拷贝，优先沿用 JDBC 元数据里的源类型名；
+        // 之前按 jdbcType 硬编码映射会把 VARCHAR(40) 写成 VARCHAR、TIMESTAMP(6) 写成 TIMESTAMP，
+        // 造成冷表与源表列定义不一致。这里只补回 JDBC 单独给出的长度/精度/小数位。
+        String raw = cm.typeName();
+        String name = (raw == null || raw.isBlank())
+                ? fallbackTypeName(cm.jdbcType())
+                : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        // 少数驱动会把精度直接带在 TYPE_NAME 里，避免拼出 VARCHAR(40)(40)
+        if (name.contains("(")) return name;
+
+        int type = cm.jdbcType();
+        if (isLob(type, name)) return name;
+
+        if (type == java.sql.Types.DECIMAL || type == java.sql.Types.NUMERIC) {
+            int precision = cm.size() > 0 ? cm.size() : 38;
+            return name + "(" + precision + "," + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        if (type == java.sql.Types.CHAR || type == java.sql.Types.VARCHAR
+                || type == java.sql.Types.NCHAR || type == java.sql.Types.NVARCHAR
+                || type == java.sql.Types.BINARY || type == java.sql.Types.VARBINARY) {
+            int length = cm.size() > 0 ? cm.size() : 255;
+            return name + "(" + length + ")";
+        }
+        if (type == java.sql.Types.TIMESTAMP || type == java.sql.Types.TIMESTAMP_WITH_TIMEZONE
+                || type == java.sql.Types.TIME || type == java.sql.Types.TIME_WITH_TIMEZONE) {
+            return name + "(" + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        return name;
+    }
+
+    /** TYPE_NAME 缺失时的兜底类型名，仍保留长度/精度由调用方补齐。 */
+    private String fallbackTypeName(int jdbcType) {
+        return switch (jdbcType) {
             case java.sql.Types.CLOB, java.sql.Types.LONGVARCHAR, java.sql.Types.NCLOB -> "CLOB";
             case java.sql.Types.BLOB, java.sql.Types.LONGVARBINARY -> "BLOB";
-            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC ->
-                    "DECIMAL(" + Math.max(cm.size(), 1) + "," + Math.max(cm.decimalDigits(), 0) + ")";
+            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC -> "DECIMAL";
             case java.sql.Types.DOUBLE -> "DOUBLE";
-            case java.sql.Types.REAL, java.sql.Types.FLOAT -> "REAL";
-            case java.sql.Types.TIMESTAMP -> "TIMESTAMP";
+            case java.sql.Types.REAL, java.sql.Types.FLOAT -> "FLOAT";
+            case java.sql.Types.TIMESTAMP, java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> "TIMESTAMP";
             case java.sql.Types.DATE -> "DATE";
-            case java.sql.Types.TIME -> "TIME";
-            case java.sql.Types.BOOLEAN -> "BIT";
-            default -> cm.typeName() == null ? "VARCHAR(255)"
-                    : cm.typeName().toUpperCase(java.util.Locale.ROOT);
+            case java.sql.Types.TIME, java.sql.Types.TIME_WITH_TIMEZONE -> "TIME";
+            case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> "BIT";
+            case java.sql.Types.CHAR, java.sql.Types.NCHAR -> "CHAR";
+            case java.sql.Types.BINARY -> "BINARY";
+            case java.sql.Types.VARBINARY -> "VARBINARY";
+            default -> "VARCHAR";
         };
     }
 

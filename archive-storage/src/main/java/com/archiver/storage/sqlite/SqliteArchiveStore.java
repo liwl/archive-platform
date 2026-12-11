@@ -439,12 +439,17 @@ public class SqliteArchiveStore implements ArchiveStore, AutoCloseable {
     // ── 任务锁 ─────────────────────────────────────────────────────────────
 
     @Override
-    public synchronized boolean tryLockTask(String taskId) {
-        // 单实例独占 SQLite，锁的主要作用是防止同进程内并发执行同一任务
+    public synchronized boolean tryLockTask(String taskId, long staleMillis) {
+        // 单实例独占 SQLite，锁的主要作用是防止同进程内并发执行同一任务。
+        // RUNNING 且已超时的任务视为僵尸锁：进程崩溃后没人 release，若不在这里
+        // 原子回收，调度器将永远跳过该任务。
+        String threshold = fmt(Instant.now().minusMillis(staleMillis));
         try (PreparedStatement ps = conn().prepareStatement(
-                "UPDATE task SET state='RUNNING', updated_at=? WHERE task_id=? AND state<>'RUNNING'")) {
+                "UPDATE task SET state='RUNNING', updated_at=? WHERE task_id=? "
+                        + "AND (state<>'RUNNING' OR updated_at < ?)")) {
             ps.setString(1, fmt(Instant.now()));
             ps.setString(2, taskId);
+            ps.setString(3, threshold);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
             throw new IllegalStateException("获取任务锁失败: " + taskId, e);

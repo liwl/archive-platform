@@ -220,11 +220,24 @@ class SqliteArchiveStoreTest {
     @DisplayName("S-09 任务锁：以状态跃迁为锁，RUNNING 期间不可重复获取")
     void taskLock() {
         store.saveTask(sampleTask());
-        assertTrue(store.tryLockTask("task-1"), "首次加锁应成功");
-        assertFalse(store.tryLockTask("task-1"), "任务处于 RUNNING 时不应重复加锁");
+        assertTrue(store.tryLockTask("task-1", 600_000), "首次加锁应成功");
+        assertFalse(store.tryLockTask("task-1", 600_000), "任务处于 RUNNING 时不应重复加锁");
         // 执行完成后状态变回终态，可再次执行
         store.updateTask(sampleTask().toBuilder().state(ArchiveTask.State.SUCCESS).build());
-        assertTrue(store.tryLockTask("task-1"), "任务回到终态后可再次加锁");
+        assertTrue(store.tryLockTask("task-1", 600_000), "任务回到终态后可再次加锁");
+    }
+
+    @Test
+    @DisplayName("S-09b 任务锁：超时的 RUNNING 僵尸锁可被重新抢占")
+    void staleTaskLockCanBeReclaimed() {
+        store.saveTask(sampleTask());
+        assertTrue(store.tryLockTask("task-1", 600_000));
+        // 把 updated_at 回拨到超时之前，模拟进程崩溃后无人释放锁
+        store.updateTask(sampleTask().toBuilder()
+                .state(ArchiveTask.State.RUNNING)
+                .updatedAt(java.time.Instant.now().minusMillis(700_000))
+                .build());
+        assertTrue(store.tryLockTask("task-1", 600_000), "超时的 RUNNING 锁应可回收");
     }
 
     @Test

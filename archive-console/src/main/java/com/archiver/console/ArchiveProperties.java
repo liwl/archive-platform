@@ -71,6 +71,10 @@ public class ArchiveProperties {
         /** 控制台账号（明文，仅用于内网受控环境）。 */
         private String adminUser = "admin";
         private String adminPassword = "admin123";
+        private String viewerUser = "viewer";
+        private String viewerPassword = "viewer123";
+        /** 允许跨源访问 /api 的前端来源；默认空 = 仅同源部署，不开放 CORS。 */
+        private java.util.List<String> allowedOrigins = java.util.List.of();
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -78,5 +82,11 @@ public class ArchiveProperties {
         public void setAdminUser(String v) { this.adminUser = v; }
         public String getAdminPassword() { return adminPassword; }
         public void setAdminPassword(String v) { this.adminPassword = v; }
+        public String getViewerUser() { return viewerUser; }
+        public void setViewerUser(String v) { this.viewerUser = v; }
+        public String getViewerPassword() { return viewerPassword; }
+        public void setViewerPassword(String v) { this.viewerPassword = v; }
+        public java.util.List<String> getAllowedOrigins() { return allowedOrigins; }
+        public void setAllowedOrigins(java.util.List<String> v) { this.allowedOrigins = v; }
     }
 }

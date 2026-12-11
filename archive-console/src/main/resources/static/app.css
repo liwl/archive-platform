@@ -66,7 +66,13 @@ html, body {
 }
 .hint { display: block; font-size: 11px; color: var(--text-faint); margin-top: 5px; line-height: 1.5; }
 .login-error { color: var(--danger); font-size: 12px; min-height: 18px; margin-bottom: 8px; }
-.login-hint { font-size: 11px; color: var(--text-faint); margin: 14px 0 0; line-height: 1.6; }
+.captcha-row { display: flex; gap: 10px; align-items: center; }
+.captcha-row input { flex: 1; min-width: 0; }
+.captcha-img {
+  width: 132px; height: 44px; flex: none; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); cursor: pointer;
+}
+.captcha-img:active { opacity: .75; }
 
 /* ── 框架 ───────────────────────────────────────────────────────────── */
 .shell { display: grid; grid-template-columns: 232px 1fr; height: 100vh; }

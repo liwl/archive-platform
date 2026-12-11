@@ -40,7 +40,8 @@ archiving:
   security:
     enabled: true
     admin-user: ${ARCHIVE_ADMIN_USER:admin}
-    admin-password: ${ARCHIVE_ADMIN_PASSWORD:admin123}
+    # 不允许在文件里写口令；未设置环境变量时服务拒绝启动（见 SecurityConfig）
+    admin-password: ${ARCHIVE_ADMIN_PASSWORD:}
 
 management:
   endpoints:

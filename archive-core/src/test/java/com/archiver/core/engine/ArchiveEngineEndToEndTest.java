@@ -518,6 +518,63 @@ class ArchiveEngineEndToEndTest {
         assertTrue(coldWhere.contains("ARCHIVE_BATCH_ID"), "冷侧仍需限定批次: " + coldWhere);
     }
 
+    @Test
+    @DisplayName("T-13 崩溃续跑：已提交分片重复执行应幂等跳过，不被误判为校验失败")
+    void repeatedExecutionAfterCommitIsIdempotent() throws Exception {
+        SqliteDialect dialect = new SqliteDialect();
+        TableMeta meta = dialect.inspect(conn, "main", "t_order");
+        createColdTable(dialect, meta, "t_order");
+
+        ArchiveTask t = task(ArchiveTask.VerifyMode.SET_DIFF, true);
+        ChunkPlanner.PlanItem item = new ChunkPlanner().plan(conn, dialect, meta, t).items().get(0);
+        ArchiveChunk chunk = ArchiveChunk.builder()
+                .taskId("t1").chunkId("c0").shardNo(0)
+                .rangeLo(item.pkLo() == null ? null : String.valueOf(item.pkLo()))
+                .rangeHi(item.pkHi() == null ? null : String.valueOf(item.pkHi()))
+                .timeLo(item.timeLo()).timeHi(item.timeHi())
+                .build();
+        ChunkExecutor executor = new ChunkExecutor(dialect);
+
+        // 第一次：正常提交。模拟引擎在 commit 之后、写 DONE 之前崩溃。
+        conn.setAutoCommit(false);
+        try {
+            executor.execute(conn, meta, t, chunk, "batch-crash");
+            conn.commit();
+        } finally {
+            conn.setAutoCommit(true);
+        }
+
+        // 第二次：任务被重置为 PENDING 后重跑同一分片。热侧已空、冷侧同批次有行，
+        // 修复前会因差集非零抛 VerificationFailedException，修复后应直接跳过。
+        ChunkExecutor.Result again = executor.execute(conn, meta, t, chunk, "batch-crash");
+        assertTrue(again.verified(), "已归档分片重跑应视为成功");
+        assertEquals(0, again.movedRows(), "重跑不应重复搬移");
+        assertEquals(0, again.deletedRows(), "重跑不应重复删除");
+        assertTrue(again.detail().contains("已归档"), "应明确记录为崩溃恢复跳过");
+    }
+
+    @Test
+    @DisplayName("P-01 字符主键按元数据绑定，不被任务里误配的 NUMERIC 带偏")
+    void varcharPkBindsAsStringDespiteNumericTaskType() {
+        TableMeta varcharMeta = new TableMeta("main", "t_code", List.of(
+                        new TableMeta.ColumnMeta("code", java.sql.Types.VARCHAR, "VARCHAR", 32, 0, false, false)),
+                List.of("code"), List.of(), false);
+        TableMeta numericMeta = new TableMeta("main", "t_order", List.of(
+                        new TableMeta.ColumnMeta("order_id", java.sql.Types.BIGINT, "BIGINT", 19, 0, false, false)),
+                List.of("order_id"), List.of(), false);
+        ArchiveTask t = task(ArchiveTask.VerifyMode.COUNT, true).toBuilder()
+                .pkColumn("code")
+                .pkType(ArchiveTask.PkType.NUMERIC)
+                .build();
+        ChunkExecutor executor = new ChunkExecutor(new SqliteDialect());
+
+        assertEquals("2279640518945144832", executor.convertPk(varcharMeta, t, "2279640518945144832"),
+                "VARCHAR 主键必须绑定字符串，否则达梦报「无法比较的数据类型」");
+        ArchiveTask numericTask = t.toBuilder().pkColumn("order_id").build();
+        assertEquals(7L, executor.convertPk(numericMeta, numericTask, "7"),
+                "真正的数值主键仍需转为 Long 绑定");
+    }
+
     private void runAll(ChunkExecutor executor, TableMeta meta, ArchiveTask t,
                         ChunkPlanner.Plan plan, String batchId) throws SQLException {
         int shardNo = 0;

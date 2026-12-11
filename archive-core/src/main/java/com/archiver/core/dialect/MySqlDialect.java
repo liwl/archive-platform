@@ -229,9 +229,10 @@ public class MySqlDialect extends AbstractDialect {
         return switch (cm.jdbcType()) {
             case java.sql.Types.CLOB, java.sql.Types.LONGVARCHAR, java.sql.Types.NCLOB -> "LONGTEXT";
             case java.sql.Types.BLOB, java.sql.Types.LONGVARBINARY -> "LONGBLOB";
-            case java.sql.Types.TIMESTAMP, java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> "DATETIME(3)";
+            case java.sql.Types.TIMESTAMP, java.sql.Types.TIMESTAMP_WITH_TIMEZONE ->
+                    "DATETIME(" + Math.max(cm.decimalDigits(), 0) + ")";
             case java.sql.Types.DATE -> "DATE";
-            case java.sql.Types.TIME -> "TIME(3)";
+            case java.sql.Types.TIME -> "TIME(" + Math.max(cm.decimalDigits(), 0) + ")";
             case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> "TINYINT(1)";
             case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC ->
                     "DECIMAL(" + Math.max(cm.size(), 1) + "," + Math.max(cm.decimalDigits(), 0) + ")";

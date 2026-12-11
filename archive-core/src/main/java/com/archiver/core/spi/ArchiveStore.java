@@ -36,8 +36,14 @@ public interface ArchiveStore {
      */
     void deleteTask(String taskId);
 
-    /** 尝试获取任务锁（原子操作）。返回 true 表示获得锁。 */
-    boolean tryLockTask(String taskId);
+    /**
+     * 尝试获取任务锁（原子操作）。返回 true 表示获得锁。
+     *
+     * <p>处于 RUNNING 但 {@code updated_at} 已超过 {@code staleMillis} 的任务视为
+     * 僵尸锁并直接回收——否则进程在持锁期间崩溃后，该任务会永久停留在 RUNNING，
+     * 调度器再也无法触发续跑。
+     */
+    boolean tryLockTask(String taskId, long staleMillis);
 
     void releaseTaskLock(String taskId);
 

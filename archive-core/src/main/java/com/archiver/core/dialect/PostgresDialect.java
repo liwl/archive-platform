@@ -89,21 +89,50 @@ public class PostgresDialect extends AbstractDialect {
 
     @Override
     protected String columnDdlType(TableMeta.ColumnMeta cm) {
-        return switch (cm.jdbcType()) {
-            case java.sql.Types.CLOB, java.sql.Types.LONGVARCHAR -> "TEXT";
-            case java.sql.Types.BLOB, java.sql.Types.LONGVARBINARY -> "BYTEA";
-            case java.sql.Types.NVARCHAR, java.sql.Types.NCHAR ->
-                    "VARCHAR(" + Math.max(cm.size(), 1) + ")";
-            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC ->
-                    "NUMERIC(" + Math.max(cm.size(), 1) + "," + Math.max(cm.decimalDigits(), 0) + ")";
+        // 优先沿用源类型名并补回长度/精度：VARCHAR(40) 不能被写成无长度 VARCHAR
+        // （在 PG 里那是 unlimited），TIMESTAMP(6) 也不能丢掉小数秒精度。
+        String raw = cm.typeName();
+        String name = (raw == null || raw.isBlank())
+                ? fallbackDdlType(cm.jdbcType())
+                : raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (name.contains("(")) return name;
+
+        int type = cm.jdbcType();
+        if (isLob(type, name) || "TEXT".equals(name) || "BYTEA".equals(name)) return name;
+
+        if (type == java.sql.Types.DECIMAL || type == java.sql.Types.NUMERIC) {
+            int precision = cm.size() > 0 ? cm.size() : 38;
+            return name + "(" + precision + "," + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        if (type == java.sql.Types.CHAR || type == java.sql.Types.VARCHAR
+                || type == java.sql.Types.NCHAR || type == java.sql.Types.NVARCHAR) {
+            int length = cm.size() > 0 ? cm.size() : 255;
+            return name + "(" + length + ")";
+        }
+        if (type == java.sql.Types.TIMESTAMP || type == java.sql.Types.TIMESTAMP_WITH_TIMEZONE
+                || type == java.sql.Types.TIME || type == java.sql.Types.TIME_WITH_TIMEZONE) {
+            return name + "(" + Math.max(cm.decimalDigits(), 0) + ")";
+        }
+        return name;
+    }
+
+    /** TYPE_NAME 缺失时的兜底类型名。 */
+    private String fallbackDdlType(int jdbcType) {
+        return switch (jdbcType) {
+            case java.sql.Types.CLOB, java.sql.Types.LONGVARCHAR, java.sql.Types.NCLOB -> "TEXT";
+            case java.sql.Types.BLOB, java.sql.Types.LONGVARBINARY,
+                 java.sql.Types.BINARY, java.sql.Types.VARBINARY -> "BYTEA";
+            case java.sql.Types.DECIMAL, java.sql.Types.NUMERIC -> "NUMERIC";
             case java.sql.Types.DOUBLE -> "DOUBLE PRECISION";
             case java.sql.Types.REAL, java.sql.Types.FLOAT -> "REAL";
             case java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> "TIMESTAMP WITH TIME ZONE";
             case java.sql.Types.TIMESTAMP -> "TIMESTAMP";
-            case java.sql.Types.BOOLEAN -> "BOOLEAN";
-            case java.sql.Types.BINARY, java.sql.Types.VARBINARY -> "BYTEA";
-            default -> cm.typeName() == null ? "VARCHAR(255)"
-                    : cm.typeName().toUpperCase(java.util.Locale.ROOT);
+            case java.sql.Types.TIME_WITH_TIMEZONE -> "TIME WITH TIME ZONE";
+            case java.sql.Types.TIME -> "TIME";
+            case java.sql.Types.DATE -> "DATE";
+            case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> "BOOLEAN";
+            case java.sql.Types.CHAR, java.sql.Types.NCHAR -> "CHAR";
+            default -> "VARCHAR";
         };
     }
 

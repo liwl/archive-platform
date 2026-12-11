@@ -20,7 +20,7 @@ import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -52,14 +52,21 @@ public class SecurityConfig {
 
     @Bean
     public UserDetailsService userDetailsService(PasswordEncoder encoder) {
+        String adminPassword = props.getSecurity().getAdminPassword();
+        // 公开仓库中的默认值对所有人可见；带 DELETE 能力的控制台绝不允许用弱口令启动。
+        if (adminPassword == null || adminPassword.isBlank() || "admin123".equals(adminPassword)) {
+            throw new IllegalStateException(
+                    "管理员口令仍是默认值，请通过 ARCHIVE_ADMIN_PASSWORD 或 "
+                            + "archiving.security.admin-password 设置强口令后再启动");
+        }
         UserDetails admin = User.builder()
                 .username(props.getSecurity().getAdminUser())
-                .password(encoder.encode(props.getSecurity().getAdminPassword()))
+                .password(encoder.encode(adminPassword))
                 .roles("ADMIN", "OPERATOR", "VIEWER")
                 .build();
         UserDetails viewer = User.builder()
-                .username("viewer")
-                .password(encoder.encode("viewer123"))
+                .username(props.getSecurity().getViewerUser())
+                .password(encoder.encode(props.getSecurity().getViewerPassword()))
                 .roles("VIEWER")
                 .build();
         return new InMemoryUserDetailsManager(admin, viewer);
@@ -74,20 +81,33 @@ public class SecurityConfig {
                         .requestMatchers("/", "/index.html", "/app.css", "/app.js",
                                 "/favicon.ico").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET).hasRole("VIEWER")
+                        // 登录前必须能取到验证码：这两个接口不要求任何角色
+                        .requestMatchers("/api/auth/captcha", "/api/auth/captcha/**").permitAll()
+                        // 审计日志与数据源信息对只读账号也敏感，必须放在通用 GET 规则之前
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/audits", "/api/audits/**",
+                                "/api/datasources", "/api/datasources/**").hasRole("OPERATOR")
+                        // VIEWER 只能读取运行态信息，不能触发任何写操作
+                        .requestMatchers(org.springframework.http.HttpMethod.GET,
+                                "/api/overview", "/api/tasks", "/api/tasks/**",
+                                "/api/logs", "/api/logs/**").hasRole("VIEWER")
                         .requestMatchers("/api/**").hasRole("OPERATOR")
                         .anyRequest().hasRole("ADMIN"))
                 .httpBasic(basic -> basic.realmName("archive-console"))
                 .userDetailsService(uds);
 
-        http.addFilterBefore(new OperatorContextFilter(), UsernamePasswordAuthenticationFilter.class);
+        // 必须在 Basic 认证之后读取 Principal；放在认证之前会永远拿到 anonymous，
+        // 导致确认令牌不绑定操作人、审计日志也无法追溯真实操作人。
+        http.addFilterAfter(new OperatorContextFilter(), BasicAuthenticationFilter.class);
         return http.build();
     }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        // 控制台与 API 同源部署，默认不开放任何跨源访问。
+        // 独立前端需显式配置 archiving.security.allowed-origins，禁止 "*"+凭据组合。
+        config.setAllowedOriginPatterns(props.getSecurity().getAllowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);
